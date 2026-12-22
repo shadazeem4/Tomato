@@ -3,9 +3,9 @@ import { DatabaseSync } from 'node:sqlite';
 export function openStore(path) {
   const db = new DatabaseSync(path);
   db.exec(`
+    PRAGMA busy_timeout = 3000;
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
-    PRAGMA busy_timeout = 3000;
 
     CREATE TABLE IF NOT EXISTS actors (
       id TEXT PRIMARY KEY,
@@ -38,6 +38,39 @@ export function openStore(path) {
       amount INTEGER NOT NULL,
       received_at INTEGER NOT NULL
     ) STRICT;
+
+    CREATE TABLE IF NOT EXISTS positions (
+      position_id INTEGER PRIMARY KEY,
+      rider_id TEXT UNIQUE NOT NULL REFERENCES actors(id),
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      seen_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE VIRTUAL TABLE IF NOT EXISTS nearby USING rtree(
+      position_id, min_x, max_x, min_y, max_y, min_z, max_z
+    );
+
+    -- One job per unassigned order. A pending offer sleeps until its deadline.
+    CREATE TABLE IF NOT EXISTS dispatch_jobs (
+      order_id TEXT PRIMARY KEY REFERENCES orders(id),
+      due_at INTEGER NOT NULL,
+      offer_id TEXT UNIQUE,
+      rider_id TEXT REFERENCES actors(id),
+      CHECK ((offer_id IS NULL) = (rider_id IS NULL))
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS jobs_due ON dispatch_jobs(due_at);
+    CREATE INDEX IF NOT EXISTS reservations ON dispatch_jobs(rider_id, due_at);
+    CREATE INDEX IF NOT EXISTS rider_load ON orders(rider_id, status);
+    CREATE TABLE IF NOT EXISTS attempts (
+      order_id TEXT NOT NULL REFERENCES dispatch_jobs(order_id) ON DELETE CASCADE,
+      rider_id TEXT NOT NULL REFERENCES actors(id),
+      offered_at INTEGER NOT NULL,
+      PRIMARY KEY(order_id, rider_id)
+    ) STRICT;
+
+    -- Recover unassigned READY orders from databases created before dispatch.
+    INSERT OR IGNORE INTO dispatch_jobs(order_id, due_at)
+      SELECT id, updated_at FROM orders WHERE status = 'READY' AND rider_id IS NULL;
   `);
   return db;
 }

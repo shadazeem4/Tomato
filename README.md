@@ -1,6 +1,6 @@
 # Tomato Live
 
-Backend for restaurant orders, rider dispatch and customer tracking. Day 1 covers JWT roles, order creation, payment verification and order transitions. The public repository uses Node.js 24, Fastify and SQLite.
+Backend for restaurant orders, rider dispatch and customer tracking. The API supports JWT roles, payments and the order lifecycle through delivery. It uses Node.js 24, Fastify and SQLite with R-tree support.
 
 ## Run locally
 
@@ -19,7 +19,7 @@ npm.cmd test
 npm.cmd start
 ```
 
-Open [Swagger UI](http://localhost:3000/docs) or [OpenAPI JSON](http://localhost:3000/docs/json). Tests use isolated in-memory databases and temporary signing keys.
+Open [Swagger UI](http://localhost:3000/docs) or [OpenAPI JSON](http://localhost:3000/docs/json). Tests use isolated databases and temporary signing keys.
 
 ## Test logins and orders
 
@@ -51,10 +51,21 @@ Open [Swagger UI](http://localhost:3000/docs) or [OpenAPI JSON](http://localhost
 
 Delivery and cancellation are terminal. Errors use `{"error":{"code":"...","message":"..."}}`. The mock payment flow records payment only. It does not issue refunds.
 
+## Rider dispatch
+
+Use the rider's token for these calls. The server starts the queue worker automatically.
+
+1. Send `POST /api/riders/:id/location` with `{"lat":28.601,"lng":77.2}` every five seconds. Only a real ping makes a rider eligible. After 60 seconds of silence the rider goes offline.
+2. Mark a paid, accepted order READY with the restaurant token. The worker searches within 5 km of the restaurant. If nobody is eligible it retries after a second.
+3. Poll `GET /api/riders/:id/offers`. Each entry in `{"offers":[{"offer_id":"...","order_id":"..."}]}` reserves a slot for 30 seconds from issuance. An expired offer disappears and the worker tries the next eligible rider.
+4. Send `POST /api/riders/:id/offers/:offerId/accept` with an empty body. Success returns `order_id` and `rider_id`. A stale or duplicate acceptance returns 409. Fetch the order to see its assigned rider. The rider can now mark it PICKED_UP and then DELIVERED.
+
 ## Project status
 
-Rider ingestion, queued dispatch, offers, tracking, ETA, AI support, batching, surge handling, rate limiting, the simulator, frontend and live deployment are pending. Today the API reaches READY. Tests seed an assignment to exercise pickup and delivery. See [architecture](ARCHITECTURE.md).
+Local tests cover two dispatch workers sharing a database, parallel offers and accept requests, timeout rotation, and a simulated burst of 300 orders across 100 riders. The two-minute live workload, tracking, ETA, AI support, route batching, surge handling, rate limiting, moving-rider simulator, frontend and deployment are pending. See [architecture](ARCHITECTURE.md).
 
 ## AI usage log
 
 Day 1 — Used OpenAI Codex for repository setup, API and database implementation, integration tests, dependency checks and documentation.
+
+Day 2 — Used OpenAI Codex for spatial indexing, queued dispatch, offer acceptance, concurrency tests and documentation.

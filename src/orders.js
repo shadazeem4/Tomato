@@ -34,6 +34,7 @@ export function registerOrders(app, onRequest) {
     VALUES (?, ?, ?, ?, ?, ?, 'PLACED', ?, ?, ?)
   `);
   const update = db.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?');
+  const enqueue = db.prepare('INSERT INTO dispatch_jobs(order_id, due_at) VALUES (?, ?)');
 
   function ownedOrder({ params, user }) {
     const order = byId.get(params.id);
@@ -99,7 +100,9 @@ export function registerOrders(app, onRequest) {
     if (next === 'ACCEPTED' && order.paid_at === null) {
       fail(409, 'PAYMENT_REQUIRED', 'Payment must succeed before acceptance.');
     }
-    update.run(next, Date.now(), order.id);
+    const now = Date.now();
+    update.run(next, now, order.id);
+    if (next === 'READY') enqueue.run(order.id, now);
     return present(byId.get(order.id));
   }));
 }

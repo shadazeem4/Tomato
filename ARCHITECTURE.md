@@ -1,6 +1,6 @@
 # Tomato Live architecture
 
-## Day 1 request flow
+## Request flow
 
 ```mermaid
 flowchart LR
@@ -11,6 +11,10 @@ flowchart LR
     Orders --> DB[(SQLite WAL)]
     Payments --> DB
     Eval[Optional test actor API] --> DB
+    Auth --> Riders[Rider locations and offers]
+    Riders --> DB
+    DB -->|Due jobs| Worker[Dispatch worker thread]
+    Worker -->|Reserve slot and issue offer| DB
 ```
 
 ## Data model
@@ -25,6 +29,15 @@ SQLite in WAL mode allows concurrent readers and a single writer. Each write tra
 
 The mock checkout accepts a customer-supplied total and checks it against the signed amount. A production checkout would calculate prices from a merchant catalog.
 
-## Planned dispatch boundary
+## Location writes and search
 
-The READY transition will insert a durable queue job in the same transaction. A separate worker will select nearby online riders. Offer acceptance must check the deadline, order ownership and remaining rider capacity together in a write transaction. The HTTP status handler will never search for riders.
+Each ping overwrites one position and one R-tree entry in the same transaction. The server timestamps receipt. At one ping per five seconds, 100 riders generate about 20 updates per second. Storage grows with rider count. The index stores points on a unit sphere. A bounding cube narrows the search, then exact chord distance filters the 5 km radius and ranks candidates. A ping at least 60 seconds old cannot qualify for dispatch or acceptance.
+
+## Dispatch and concurrency
+
+The READY transaction inserts one durable job keyed by order ID. On startup the database also queues unassigned READY orders from Day 1. A worker thread on a separate SQLite connection polls every 100 ms, processing up to 25 jobs per tick. In-memory tests use the same dispatcher on their private connection.
+
+1. Each worker acquires the SQLite write lock and rechecks the earliest due job. The nearest eligible rider gets a unique offer. Active deliveries and unexpired reservations both count against capacity.
+2. The job's due time becomes the 30-second deadline. A late request fails even if the worker has yet to rotate the offer. The worker prefers untried riders by distance, then the least recently offered rider. A retry generates a new offer ID. If nobody qualifies the job sleeps for one second.
+3. Acceptance checks rider identity, offer ID and expiry under the write lock. The conditional order update requires READY, an empty rider field, a fresh ping and spare capacity. The same transaction deletes the job and its attempt history. A competing request sees the committed assignment or a missing offer.
+4. READY and PICKED_UP orders with a rider count toward load. Delivery releases capacity automatically. A worker crash leaves committed jobs and deadlines available for restart.

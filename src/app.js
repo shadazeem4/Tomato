@@ -1,4 +1,6 @@
 import Fastify from 'fastify';
+import { Worker } from 'node:worker_threads';
+import { once } from 'node:events';
 import jwt from '@fastify/jwt';
 import swagger from '@fastify/swagger';
 import swaggerUI from '@fastify/swagger-ui';
@@ -6,6 +8,8 @@ import { openStore } from './store.js';
 import { registerEvaluation, requireUser } from './actors.js';
 import { registerOrders } from './orders.js';
 import { registerPayments } from './payments.js';
+import { registerRiders } from './riders.js';
+import { startDispatcher } from './dispatch.js';
 
 export async function buildApp(env = process.env) {
   if (!env.JWT_SECRET || env.JWT_SECRET.length < 32 || !env.WEBHOOK_SECRET ||
@@ -17,9 +21,26 @@ export async function buildApp(env = process.env) {
     bodyLimit: 65536,
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } }
   });
-  const db = openStore(env.DATABASE_PATH || 'tomato.sqlite');
+  const path = env.DATABASE_PATH || 'tomato.sqlite';
+  const db = openStore(path);
   app.decorate('db', db);
-  app.addHook('onClose', async () => db.close());
+  let worker;
+  app.addHook('onClose', async () => {
+    if (worker) {
+      const stopped = once(worker, 'exit');
+      worker.postMessage('stop');
+      await stopped;
+    }
+    db.close();
+  });
+  app.addHook('onListen', async () => {
+    // In-memory databases are private to a connection.
+    if (path === ':memory:') {
+      app.server.once('close', startDispatcher(db));
+      return;
+    }
+    worker = new Worker(new URL('./worker.js', import.meta.url), { workerData: path });
+  });
 
   // Keep validation and application errors in the same envelope.
   app.setErrorHandler((error, request, reply) => {
@@ -38,14 +59,16 @@ export async function buildApp(env = process.env) {
   await app.register(jwt, { secret: env.JWT_SECRET, verify: { algorithms: ['HS256'] } });
   await app.register(swagger, {
     openapi: {
-      info: { title: 'Tomato Live', version: '0.1.0' },
+      info: { title: 'Tomato Live', version: '0.2.0' },
       components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } } }
     }
   });
   await app.register(swaggerUI, { routePrefix: '/docs' });
 
   if (env.ENABLE_EVAL === 'true') registerEvaluation(app);
-  registerOrders(app, requireUser(app));
+  const authenticate = requireUser(app);
+  registerOrders(app, authenticate);
+  registerRiders(app, authenticate);
   registerPayments(app, env.WEBHOOK_SECRET);
   return app;
 }
