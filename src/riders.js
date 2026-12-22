@@ -20,7 +20,11 @@ export function registerRiders(app, authenticate) {
       security, params, body: point,
       response: { 200: object({ seen_at: { type: 'integer' } }) }
     }
-  }, request => write(request.user.sub, request.body));
+  }, request => {
+    const result = write(request.user.sub, request.body);
+    app.refreshRider(request.user.sub);
+    return result;
+  });
 
   const list = db.prepare(`
     SELECT offer_id, order_id FROM dispatch_jobs
@@ -54,7 +58,13 @@ export function registerRiders(app, authenticate) {
       security, params: object({ id, offerId: id }),
       response: { 200: object({ order_id: id, rider_id: id }) }
     }
-  }, request => transaction(db, () => {
+  }, request => {
+    const result = transaction(db, () => acceptOffer(request));
+    app.refreshTracking(result.order_id);
+    return result;
+  });
+
+  function acceptOffer(request) {
     // Check expiry after acquiring the lock, even if the worker is behind.
     const now = Date.now();
     const rider = request.user.sub;
@@ -64,5 +74,5 @@ export function registerRiders(app, authenticate) {
     if (!result.changes) fail(409, 'ASSIGNMENT_CONFLICT', 'Check rider availability and order status.');
     complete.run(job.order_id);
     return { order_id: job.order_id, rider_id: rider };
-  }));
+  }
 }

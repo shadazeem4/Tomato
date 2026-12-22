@@ -10,6 +10,9 @@ import { registerOrders } from './orders.js';
 import { registerPayments } from './payments.js';
 import { registerRiders } from './riders.js';
 import { startDispatcher } from './dispatch.js';
+import { createOrderTools } from './order-tools.js';
+import { registerTracking } from './tracking.js';
+import { registerSupport } from './support.js';
 
 export async function buildApp(env = process.env) {
   if (!env.JWT_SECRET || env.JWT_SECRET.length < 32 || !env.WEBHOOK_SECRET ||
@@ -59,7 +62,7 @@ export async function buildApp(env = process.env) {
   await app.register(jwt, { secret: env.JWT_SECRET, verify: { algorithms: ['HS256'] } });
   await app.register(swagger, {
     openapi: {
-      info: { title: 'Tomato Live', version: '0.2.0' },
+      info: { title: 'Tomato Live', version: '0.3.0' },
       components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } } }
     }
   });
@@ -67,6 +70,9 @@ export async function buildApp(env = process.env) {
 
   if (env.ENABLE_EVAL === 'true') registerEvaluation(app);
   const authenticate = requireUser(app);
+  const tools = createOrderTools(db);
+  registerTracking(app, authenticate, tools);
+  registerSupport(app, authenticate, tools);
   registerOrders(app, authenticate);
   registerRiders(app, authenticate);
   registerPayments(app, env.WEBHOOK_SECRET);

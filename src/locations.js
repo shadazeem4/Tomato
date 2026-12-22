@@ -14,6 +14,13 @@ function xyz(lat, lng) {
   ];
 }
 
+export function distanceKm(from, to) {
+  const [x, y, z] = xyz(from.lat, from.lng);
+  const [tx, ty, tz] = xyz(to.lat, to.lng);
+  const chord = Math.hypot(x - tx, y - ty, z - tz);
+  return 2 * earthKm * Math.asin(Math.min(chord / 2, 1));
+}
+
 export function locationWriter(db) {
   const upsert = db.prepare(`
     INSERT INTO positions(rider_id, lat, lng, seen_at) VALUES (?, ?, ?, ?)

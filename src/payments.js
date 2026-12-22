@@ -34,6 +34,9 @@ export function registerPayments(app, secret) {
     });
 
     payments.post('/api/payments/webhook', {
+      onSend: async (request, reply) => {
+        if (reply.statusCode === 200) app.refreshTracking(request.body.data.order_id);
+      },
       schema: {
         summary: 'Record a signed payment once',
         headers: {

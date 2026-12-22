@@ -85,6 +85,9 @@ export function registerOrders(app, onRequest) {
 
   app.post('/api/orders/:id/status', {
     onRequest,
+    onSend: async (request, reply) => {
+      if (reply.statusCode === 200) app.refreshTracking(request.params.id);
+    },
     schema: {
       summary: 'Advance or cancel an order',
       security, params, response,

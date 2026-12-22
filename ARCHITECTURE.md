@@ -15,6 +15,11 @@ flowchart LR
     Riders --> DB
     DB -->|Due jobs| Worker[Dispatch worker thread]
     Worker -->|Reserve slot and issue offer| DB
+    Auth --> Tracking[SSE gateway]
+    Auth --> Support[Support and ops]
+    Tracking --> Tools[Order snapshot and ETA]
+    Support --> Tools
+    Tools --> DB
 ```
 
 ## Data model
@@ -41,3 +46,24 @@ The READY transaction inserts one durable job keyed by order ID. On startup the 
 2. The job's due time becomes the 30-second deadline. A late request fails even if the worker has yet to rotate the offer. The worker prefers untried riders by distance, then the least recently offered rider. A retry generates a new offer ID. If nobody qualifies the job sleeps for one second.
 3. Acceptance checks rider identity, offer ID and expiry under the write lock. The conditional order update requires READY, an empty rider field, a fresh ping and spare capacity. The same transaction deletes the job and its attempt history. A competing request sees the committed assignment or a missing offer.
 4. READY and PICKED_UP orders with a rider count toward load. Delivery releases capacity automatically. A worker crash leaves committed jobs and deadlines available for restart.
+
+## Tracking and ETA
+
+The gateway checks the JWT and order owner before opening a stream. Local writes trigger updates after commit. A one-second reconciliation pass reads each watched order once to detect stale pings and changes committed by other processes. Connections for the same order share that read. Slow clients can reconnect for the latest snapshot. The gateway keeps no event history.
+
+Before pickup the estimate covers rider to restaurant, two minutes for handoff, then restaurant to destination. After pickup only the destination leg remains. The estimate multiplies great-circle distance by 1.25 for indirect roads and assumes 20 km/h, with a one-minute minimum while active. These are approximations without live traffic or road routing.
+
+## Support and operations
+
+A local multinomial Naive Bayes model learns word counts from labeled example questions in `src/support.js`. It chooses between location and delay analysis. Every answer calls `get_order` using the authenticated actor and supplied order ID. Delay questions also call `classify_delay`. Templates draw all order facts from the tools. Unsupported phrasing may select the closest known intent.
+
+The operations endpoint measures time since the last order update. Payment confirmation, rider assignment and status transitions reset this clock. The following review thresholds are project defaults. A flag identifies where to investigate. External causes such as traffic require separate evidence.
+
+| Stage | Flag after |
+| --- | --- |
+| Payment or restaurant acceptance pending | 5 min |
+| Restaurant preparation | 20 min |
+| Waiting for rider assignment | 30 sec |
+| Assigned, awaiting pickup | 10 min |
+| In transit | 30 min |
+| Assigned rider without a fresh ping | As soon as the location goes stale |
