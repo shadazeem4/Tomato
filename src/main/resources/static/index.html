@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tomato Live · Order tracking</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="tracker.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <div class="brand"><i class="tomato" aria-hidden="true"></i>Tomato <span>Live</span></div>
+        <nav><a href="/docs">API docs ↗</a><button id="connect">Track an order</button></nav>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="heading">
+        <div>
+          <p class="kicker" id="reference">Order #TM-2084</p>
+          <h1 id="headline">On the way</h1>
+        </div>
+        <div class="mode">
+          <span id="signal">Demo route</span><button id="demo" hidden>Back to demo</button>
+        </div>
+      </div>
+      <div class="columns">
+        <section class="map" aria-label="Delivery route">
+          <canvas
+            id="route"
+            role="img"
+            aria-label="Delivery progress from the restaurant to your door"
+          ></canvas>
+          <div class="mapLabel" id="mapLabel">Illustrated route</div>
+          <div class="zoom">
+            <button id="plus" aria-label="Zoom in">+</button>
+            <button id="minus" aria-label="Zoom out">−</button>
+            <button id="center" aria-label="Fit route">◎</button>
+          </div>
+          <div class="rider">
+            <div class="avatar" aria-hidden="true">↗</div>
+            <div><strong id="rider">Rider en route</strong><small id="position"></small></div>
+            <button id="pause">Pause demo</button>
+          </div>
+        </section>
+        <div class="side">
+          <section class="card order">
+            <p class="kicker" id="estimateLabel">Estimated arrival</p>
+            <div class="estimate" aria-live="polite">
+              <strong id="eta">8 min</strong><span id="arrival"></span>
+            </div>
+            <ol id="steps">
+              <li>Order placed</li>
+              <li>Restaurant accepted</li>
+              <li>Ready for pickup</li>
+              <li>Out for delivery</li>
+              <li>Delivered</li>
+            </ol>
+          </section>
+          <section class="card support">
+            <h2>Order support</h2>
+            <button data-question="Where is my order?">Where is my order?<span>↗</span></button>
+            <button data-question="Why is it late?">Why is it late?<span>↗</span></button>
+            <p id="answer" role="status" hidden></p>
+          </section>
+        </div>
+      </div>
+    </main>
+    <dialog id="login" aria-labelledby="title">
+      <form id="credentials">
+        <button type="button" class="close" aria-label="Close">×</button>
+        <h2 id="title">Track an order</h2>
+        <label
+          >Order ID<input name="order" required autocomplete="off" placeholder="Paste your order ID"
+        /></label>
+        <label
+          >Customer token<input
+            name="token"
+            type="password"
+            required
+            autocomplete="off"
+            placeholder="Paste your bearer token"
+        /></label>
+        <p id="error" role="alert"></p>
+        <button class="submit">Start tracking</button>
+      </form>
+    </dialog>
+  </body>
+</html>
