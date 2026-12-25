@@ -1,0 +1,10 @@
+# Only the build inputs belong in the image context.
+**
+!mvnw
+!.mvn/
+!.mvn/wrapper/
+!.mvn/wrapper/maven-wrapper.properties
+!pom.xml
+!src/
+!src/main/
+!src/main/**

@@ -21,7 +21,7 @@ class Simulator {
     private final HttpClient http = HttpClient.newHttpClient();
     private final ObjectMapper json = new ObjectMapper();
     private final ExecutorService pool = Executors.newFixedThreadPool(12);
-    private final ExecutorService orders = Executors.newFixedThreadPool(8);
+    private final ScheduledExecutorService orders = Executors.newScheduledThreadPool(8);
     private final Map<String, JsonNode> customers = new ConcurrentHashMap<>();
     private final Set<String> accepted = ConcurrentHashMap.newKeySet();
     private final AtomicInteger delivered = new AtomicInteger();
@@ -53,7 +53,7 @@ class Simulator {
         if (count < 1 || count > 1000) throw new IllegalArgumentException("Use 1 to 1000 orders.");
         var simulation = new Simulator(base, secret);
         try {
-            simulation.exercise(count);
+            simulation.exercise(count, List.of(args).contains("--paced"));
         } finally {
             simulation.orders.shutdownNow();
             simulation.pool.shutdownNow();
@@ -155,8 +155,9 @@ class Simulator {
         }
     }
 
-    private void exercise(int count) throws Exception {
+    private void exercise(int count, boolean paced) throws Exception {
         Instant start = Instant.now();
+        Instant deadline = start.plusSeconds(120);
         var actors = call("eval/actors", null, Map.of("customers", count, "riders", 100,
                 "restaurants", 1, "near", KITCHEN, "rider_capacity", 2));
         List<Courier> fleet = new ArrayList<>();
@@ -168,18 +169,19 @@ class Simulator {
         List<Future<?>> creation = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             int index = i;
-            // Keep rider pings moving even while the order queue is busy.
-            creation.add(orders.submit(() -> {
+            // Leave the last 30 seconds for pickup and delivery in paced runs.
+            long delay = paced ? index * 90_000L / count : 0;
+            creation.add(orders.schedule(() -> {
                 create(actors.get("customers").get(index), actors.at("/restaurants/0"), index);
                 return null;
-            }));
+            }, delay, TimeUnit.MILLISECONDS));
         }
         long nextTick = System.currentTimeMillis() + 5000;
         while (delivered.get() < count) {
             Thread.sleep(Math.max(0, nextTick - System.currentTimeMillis()));
             long tick = System.currentTimeMillis();
             nextTick = tick + 5000;
-            if (Instant.now().isAfter(start.plusSeconds(120))) throw new TimeoutException("Two-minute limit exceeded");
+            if (Instant.now().isAfter(deadline)) throw new TimeoutException("Two-minute limit exceeded");
             for (var task : creation) if (task.isDone()) task.get();
             List<Future<?>> moves = new ArrayList<>();
             for (var rider : fleet) moves.add(pool.submit(() -> { rider.move(); return null; }));
@@ -187,7 +189,11 @@ class Simulator {
             System.out.printf("Orders %d / accepted %d / delivered %d / shared routes %d%n",
                     customers.size(), accepted.size(), delivered.get(), batches.get());
         }
-        if (!accepted.equals(customers.keySet())) throw new IllegalStateException("Missing assignments");
+        for (var task : creation) task.get();
+        if (Instant.now().isAfter(deadline)) throw new TimeoutException("Two-minute limit exceeded");
+        if (accepted.size() != count || !accepted.equals(customers.keySet())) {
+            throw new IllegalStateException("Missing assignments");
+        }
         System.out.printf("Verified %d orders with 100 riders in %d ms.%n", count,
                 Duration.between(start, Instant.now()).toMillis());
     }

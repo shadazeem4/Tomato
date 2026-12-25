@@ -9,7 +9,9 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -256,6 +258,53 @@ class TomatoTest {
         send(409, accept(rider, first));
         send(200, accept(far, offers(far).get(0)));
         assertEquals(id(far), send(200, request(orders(order), customer)).get("rider_id").asText());
+    }
+
+    @Test
+    void startupRecoversMissingJobsAndPreservesPendingOffers() {
+        ping(rider, 28.6);
+        String first = ready(customer);
+        dispatcher.drain();
+        var pending = offers(rider).get(0);
+        String second = ready(accounts.at("/customers/1"));
+
+        // Simulate a READY order imported from the pre-dispatch schema.
+        db.update("DELETE FROM dispatch_jobs WHERE order_id=?", second);
+        time.now += 20_000;
+        var startup = new ResourceDatabasePopulator(new ClassPathResource("schema.sql"));
+        startup.execute(Objects.requireNonNull(db.getDataSource()));
+        assertEquals(2, db.queryForObject("SELECT count(*) FROM dispatch_jobs", Integer.class));
+        assertEquals(pending, offers(rider).get(0));
+        assertEquals(first, pending.get("order_id").asText());
+
+        // Startup must preserve the original deadline, including elapsed time.
+        time.now += 10_000;
+        send(409, accept(rider, pending));
+        ping(accounts.at("/riders/1"), 28.601);
+        dispatcher.drain();
+        var orders = Set.of(offers(rider).get(0).get("order_id").asText(),
+                offers(accounts.at("/riders/1")).get(0).get("order_id").asText());
+        assertEquals(Set.of(first, second), orders);
+    }
+
+    @Test
+    void staleRiderCannotClaimAndOldOfferCannotRevive() {
+        ping(rider, 28.6);
+        time.now += 50_000;
+        String order = ready(customer);
+        dispatcher.drain();
+        var first = offers(rider).get(0);
+
+        // The ping expires before this offer's own 30-second deadline.
+        time.now += 10_000;
+        send(409, accept(rider, first));
+        time.now += 20_000;
+        ping(rider, 28.6);
+        dispatcher.drain();
+        var retry = offers(rider).get(0);
+        assertNotEquals(first.get("offer_id"), retry.get("offer_id"));
+        send(409, accept(rider, first));
+        assertEquals(order, send(200, accept(rider, retry)).get("order_id").asText());
     }
 
     @Test

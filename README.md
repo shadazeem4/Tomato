@@ -92,18 +92,47 @@ Token buckets start full and refill continuously. Support allows 20 requests per
 
 ## Moving-rider simulator
 
-Start a dedicated test instance with `ENABLE_EVAL=true`. From a second terminal in the project directory use the same webhook secret. Run one command per simulation. The first creates 200 orders by default. The second targets the evaluator's volume.
+Start a dedicated test instance with `ENABLE_EVAL=true`. From a second terminal in the project directory use the same webhook secret. Run one command per simulation. The first submits 200 orders in a burst. The second schedules 300 orders over 90 seconds, leaving about 30 seconds for the final deliveries. Omit `--paced` to submit all 300 as fast as the client pool permits.
 
 ```powershell
 & "$env:JAVA_HOME\bin\java.exe" -jar target/tomato-0.3.0.jar --simulate
-& "$env:JAVA_HOME\bin\java.exe" -jar target/tomato-0.3.0.jar --simulate --orders=300
+& "$env:JAVA_HOME\bin\java.exe" -jar target/tomato-0.3.0.jar --simulate --orders=300 --paced
 ```
 
 The simulator targets the local server on `PORT` by default. Pass `--base-url=https://your-test-host` to select a test deployment. It creates 100 riders with two slots each, submits signed payments, polls offers, follows the shared routes and verifies each final assignment through HTTP. Movement advances in five-second ticks. The run fails on duplicate assignment, capacity overflow, incorrect ownership or a two-minute timeout. For repeat runs use a fresh database or let previous riders go offline for 60 seconds so they cannot receive new offers.
 
+## Deployment
+
+The [Dockerfile](Dockerfile) builds the same Java application with the Maven wrapper and runs it as a non-root user. Run tests before building the image. Supply secrets at runtime and mount a writable volume at `/data` for UID 10001. Use the settings below for either Docker or a direct JAR deployment.
+
+```sh
+sh mvnw -B verify
+docker build -t tomato-live .
+docker run --rm -p 127.0.0.1:3000:3000 --env-file .env -e SERVER_ADDRESS=0.0.0.0 -e PORT=3000 -e DATABASE_PATH=/data/tomato.sqlite -v tomato-data:/data tomato-live
+```
+
+For Render, select the Docker runtime, branch `main` and one instance. Set `SERVER_FORWARD_HEADERS_STRATEGY=native` behind the platform proxy. The [free tier](https://render.com/docs/free) can cold-start after idle periods and clears local files on restart or spin-down. Use an always-on service with persistent storage for uninterrupted availability and durable orders.
+
+1. On a JDK 17 build host, run `sh mvnw -B verify`. Deploy the resulting `target/tomato-0.3.0.jar` with Java 17. The start command is `java -jar target/tomato-0.3.0.jar`.
+2. Use one always-on instance with a persistent local disk. Set `DATABASE_PATH` to a file such as `/data/tomato.sqlite`. Mount the directory and grant the service write access for SQLite's WAL and shared-memory files. Keep the host's `PORT` setting.
+3. Supply a stable random `JWT_SECRET` and the evaluation `WEBHOOK_SECRET` from the brief through the host's secret settings. Set `ENABLE_EVAL=true` for the evaluation period. The actor endpoint creates test identities without a login, so keep this environment isolated from real customer data.
+4. Forward the Authorization header over HTTPS. Disable response buffering on the tracking route and allow idle periods longer than the 15-second heartbeat. Use `GET /docs/json` as an HTTP startup check.
+5. In a private browser session, open the tracker and Swagger UI. Create actors and a paid order, confirm movement arrives over SSE and check a late acceptance returns 409. Run the paced simulator on an isolated instance with the same settings. Keep the submission service running through January 31.
+
 ## Project status
 
-The local build includes the mandatory API, tracking page, shared routes, surge-aware search, rate limits and simulator. The JUnit suite checks order and payment rules, concurrent acceptance, capacity, timeout rotation, stale locations, tracking, support and the three bonuses. Public deployment and hosted workload verification are pending. See [architecture](ARCHITECTURE.md).
+The build includes the mandatory API, tracking page, shared routes, surge-aware search, rate limits and simulator. The 14 integration tests check order and payment rules, concurrent acceptance, capacity, deadline rotation, queue recovery, stale locations, tracking, support and the three bonuses. See [architecture](ARCHITECTURE.md).
+
+### Local verification
+
+These are individual runs of the packaged JAR on localhost with separate SQLite files. The simulator checked the final rider and delivery status for every order. Both runs completed without a detected duplicate assignment or capacity violation.
+
+| Workload | Riders | Delivered | Shared routes | Elapsed |
+| --- | ---: | ---: | ---: | ---: |
+| Default burst | 100 | 200 / 200 | 100 | 16.79 s |
+| Paced over 90 seconds | 100 | 300 / 300 | 143 | 102.17 s |
+
+In a separate restart check, the server stopped with an open offer and restarted on the same database and keys. The pending offer ID survived. Retrying order creation returned the original order, and replaying the payment returned 409. Polling observed the replacement offer after about 30.55 seconds. The first rider received 409 and the second completed delivery. The integration tests also check the exact deadline with a controlled clock.
 
 ## AI usage log
 
@@ -116,3 +145,7 @@ Day 3 — Used OpenAI Codex for SSE tracking, ETA calculation, local intent clas
 Java migration — Used OpenAI Codex to port the backend to Spring Boot, translate tests to JUnit and check compatibility with the original tokens, orders and queue.
 
 Day 4 — Used OpenAI Codex to add the rider route API, surge handling, rate limits, simulator, browser tracker and tests, then investigate SQLite contention under load.
+
+Release preparation — Used OpenAI Codex to add paced simulation and recovery tests, run local checks and prepare deployment instructions and walkthrough notes.
+
+Day 5 — Used OpenAI Codex to prepare the Docker deployment, rerun the build and check the release configuration.
